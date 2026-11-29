@@ -340,7 +340,7 @@ Always, regardless of tier:
 - Everything lands as a **Draft PR**. Read the diff before merging.
 
 Limits you should know about:
-- The OS sandbox (blocks reading `~/.ssh`, `~/.aws`, `~/.config/gh`…, blocks writing outside the clone/temp/CLI config dirs) is **macOS only**. On Linux only the tool restrictions apply; run coop in a container for more.
+- The OS sandbox (blocks reading file contents in your home directory except what the agent CLIs need to start and log in, blocks writing outside the clone/temp/CLI config dirs, and keeps your agent settings, hooks and `~/.local/bin` read-only) is **macOS only**. On Linux only the tool restrictions apply; run coop in a container for more.
 - Token counts are **estimates** (cache reads aren't counted; Gemini reports only at the end). The reliable hard stops are `max_minutes` (default 20) and, for Claude, `max_turns` (default 25).
 - Claiming is best effort, not a lock: see [Claims](#claims).
 - Board members get **write access** to every repo you flag, via automatic invites. Only invite people to the board you trust with that.

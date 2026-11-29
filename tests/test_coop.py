@@ -345,3 +345,20 @@ def test_stale_claim_expires_only_without_open_pr(monkeypatch):
     assert not board.claim_is_stale("a/b", 7)
     monkeypatch.setattr(board, "run_gh", lambda args, check=True: "no stamp here")
     assert not board.claim_is_stale("a/b", 7)
+
+
+@pytest.mark.skipif(not sandbox.available(), reason="macOS only")
+def test_sandbox_hides_home_files_and_protects_agent_settings(tmp_path):
+    from pathlib import Path
+
+    home = tmp_path / "home"
+    (home / ".claude").mkdir(parents=True)
+    (home / ".zsh_history").write_text("secret\n")
+    (home / ".claude" / "settings.json").write_text("{}")
+    (home / ".claude" / "session.json").write_text("{}")
+    prof = sandbox.profile(tmp_path / "work", home=home)
+    run = lambda sh: subprocess.run(["sandbox-exec", "-p", prof, "sh", "-c", sh], capture_output=True).returncode
+    assert run(f"cat '{home}/.zsh_history'") != 0
+    assert run(f"cat '{home}/.claude/session.json'") == 0
+    assert run(f"echo x > '{home}/.claude/session.json'") == 0
+    assert run(f"echo x >> '{home}/.claude/settings.json'") != 0
