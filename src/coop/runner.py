@@ -62,7 +62,11 @@ def build_agent_command(provider: ProviderName, prompt: str, trust: TrustLevel, 
             "verified": "Read,Edit,Write,Glob,Grep,Bash(pytest:*),Bash(npm test:*),Bash(cargo test:*),Bash(go test:*)",
             "trusted": "Read,Edit,Write,Glob,Grep,Bash",
         }[trust]
-        return ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", str(max_turns), "--allowedTools", tools]
+        cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", str(max_turns), "--allowedTools", tools]
+        if trust != "trusted":
+            # the helper's own user settings (Bash allow rules, hooks, MCP servers) must not widen the tier
+            cmd += ["--tools", tools.replace("Bash(pytest:*),Bash(npm test:*),Bash(cargo test:*),Bash(go test:*)", "Bash"), "--setting-sources", "project", "--strict-mcp-config"]
+        return cmd
     if provider == "codex":
         # Codex cannot disable its shell tool; its own sandbox limits writes to the workspace and blocks network.
         return ["codex", "exec", prompt, "--json", "--sandbox", "workspace-write"]

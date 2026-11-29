@@ -310,6 +310,12 @@ def test_sanitize_removes_nested_instruction_files_and_keeps_them_out_of_the_pr(
     assert (repo / "CLAUDE.md").exists()
 
 
+def test_claude_command_ignores_user_settings_below_trusted():
+    safe = build_agent_command("claude", "p", "safe")
+    assert safe[safe.index("--tools") + 1] == "Read,Edit,Write,Glob,Grep" and "--setting-sources" in safe
+    assert "--setting-sources" not in build_agent_command("claude", "p", "trusted")
+
+
 def test_skill_copies_are_identical():
     from pathlib import Path
 
