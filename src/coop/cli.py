@@ -23,6 +23,8 @@ from coop.board import (
     repo_invitees,
     invite_message,
     sync_access,
+    missing_write_access,
+    access_hint,
     create_board,
     current_github_user,
     flag_issue,
@@ -211,12 +213,14 @@ def invite(
 ) -> None:
     """Give a friend write access (needed to claim issues and push branches)."""
     target = repo or require_board_repo(load_config())
-    invite_collaborator(target, user.lstrip("@"))
+    user = user.lstrip("@")
+    invite_collaborator(target, user)
     board = load_config().board_repo
     hint = f"`coop init {target}`" if target == board else "`coop accept`"
     console.print(f"[green]Invited {user} to {target} with write access. They accept with {hint}.[/green]")
     if target == board:
-        console.print(f"\n[bold]Send them this (GitHub's invitation email can't carry it):[/bold]\n\n{invite_message(target, user.lstrip('@'))}")
+        _report_access(sync_access(board, current_github_user(), only_user=user))
+        console.print(f"\n[bold]Send them this (GitHub's invitation email can't carry it):[/bold]\n\n{invite_message(target, user)}")
 
 
 @app.command()
@@ -294,7 +298,9 @@ def register(
     """Add a repo to the board and create the coop labels on it."""
     board = require_board_repo(load_config())
     console.print(f"Board: [bold]{board}[/bold]")
-    console.print(f"[green]{register_repo_on_board(board, repo or infer_current_repo(), budget)}[/green]")
+    repo = repo or infer_current_repo()
+    console.print(f"[green]{register_repo_on_board(board, repo, budget)}[/green]")
+    _report_access(sync_access(board, current_github_user(), only_repo=repo))
 
 
 @app.command()
@@ -317,6 +323,8 @@ def repos(json_out: bool = typer.Option(False, "--json")) -> None:
     for e in entries:
         table.add_row(e.repo, f"{e.default_budget:,}", resolve_trust(e.repo))
     console.print(table)
+    for repo, pending in blocked.items():
+        console.print(f"[yellow]{access_hint(repo, pending)}[/yellow]")
 
 
 @app.command()
@@ -363,11 +371,13 @@ def list_issues(
     board = require_board_repo(load_config())
     issues = fetch_open_coop_issues(board, include_claimed=all_issues)
     me = current_github_user()
+    blocked = dict(missing_write_access(board, me))
     if json_out:
         emit([
             {"issue": f"{i.repo}#{i.number}", "repo": i.repo, "number": i.number, "title": i.title, "url": i.url, "labels": i.labels,
              "assignees": i.assignees, "author": i.author, "budget": i.default_budget, "trust": effective_trust(i.repo, i.author),
-             "own_repo": i.repo.split("/")[0].lower() == me.lower()}
+             "own_repo": i.repo.split("/")[0].lower() == me.lower(),
+             "write_access": i.repo not in blocked}
             for i in issues
         ])
         return

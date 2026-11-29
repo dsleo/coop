@@ -219,10 +219,12 @@ Friends see it in `coop list` straight away. When one of them runs `coop`, a **D
 <details>
 <summary>When do I need <code>coop sync-access</code>?</summary>
 
-Only when the automatic invites didn't happen:
+Invites are automatic on `coop flag`, `coop register` and `coop invite <user>` (to the board). Run it only when they didn't happen:
 
 - you flagged an issue **in the GitHub UI** instead of with `coop flag`, or
-- someone **joined the board after** you flagged the issue.
+- someone was added to the board **by hand on GitHub**.
+
+`coop list` and `coop doctor` tell a helper which repos they can't push to yet.
 
 ```bash
 coop sync-access --dry-run        # show who would be invited

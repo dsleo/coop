@@ -242,13 +242,13 @@ def has_open_coop_issues(repo: str) -> bool:
     return any("pull_request" not in i for i in json.loads(raw or "[]"))
 
 
-def sync_access(board_repo: str, me: str, only_repo: str | None = None, dry_run: bool = False) -> list[tuple[str, str]]:
+def sync_access(board_repo: str, me: str, only_repo: str | None = None, dry_run: bool = False, only_user: str | None = None) -> list[tuple[str, str]]:
     """Invite every member of the board (its collaborators) to repos that have coop-help issues.
 
     Only repos where you are admin are touched. With `only_repo` that repo is synced even if it
-    has no open coop-help issue yet. Returns the (repo, user) invitations sent (or that would be).
+    has no open coop-help issue yet. With `only_user` just that person is invited (a fresh board invitee). Returns the (repo, user) invitations sent (or that would be).
     """
-    members = [m for m in repo_collaborators(board_repo) if m.lower() != me.lower()]
+    members = [only_user] if only_user else [m for m in repo_collaborators(board_repo) if m.lower() != me.lower()]
     repos = [only_repo] if only_repo else [e.repo for e in list_registered_repos(board_repo)]
     sent: list[tuple[str, str]] = []
     for repo in repos:
@@ -261,6 +261,23 @@ def sync_access(board_repo: str, me: str, only_repo: str | None = None, dry_run:
                     invite_collaborator(repo, m)
                 sent.append((repo, m))
     return sent
+
+
+def missing_write_access(board_repo: str, me: str) -> list[tuple[str, bool]]:
+    """Registered repos (not yours) where you cannot push, as (repo, invitation_pending). One API call per repo."""
+    pending = {str(i["repository"]["full_name"]).lower() for i in pending_invitations()}
+    out = []
+    for e in list_registered_repos(board_repo):
+        if e.repo.split("/")[0].lower() == me.lower():
+            continue
+        if run_gh(["api", f"repos/{e.repo}", "--jq", ".permissions.push"], check=False) != "true":
+            out.append((e.repo, e.repo.lower() in pending))
+    return out
+
+
+def access_hint(repo: str, pending: bool) -> str:
+    owner = repo.split("/")[0]
+    return f"{repo}: invitation pending, run `coop accept`" if pending else f"{repo}: no write access, ask {owner} to run `coop sync-access`"
 
 
 def pending_invitations() -> list[dict[str, Any]]:

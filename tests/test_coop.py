@@ -273,3 +273,22 @@ def test_board_readme_has_repo_table_and_join_steps():
     md = board_readme("grp/coop-board", [{"repo": "alice/app", "default_budget": 50_000}])
     assert "| [alice/app](https://github.com/alice/app) |" in md and "| 50k |" in md
     assert "label%3Acoop-help" in md and "## Join this board" in md and "coop init grp/coop-board" in md
+
+
+def test_sync_access_only_user_invites_just_that_user(monkeypatch):
+    from coop import board
+
+    monkeypatch.setattr(board, "list_registered_repos", lambda b: [board.BoardRepoEntry("me/a")])
+    monkeypatch.setattr(board, "has_admin_access", lambda r: True)
+    monkeypatch.setattr(board, "has_open_coop_issues", lambda r: True)
+    monkeypatch.setattr(board, "repo_collaborators", lambda r: ["me"])
+    assert board.sync_access("grp/board", "me", dry_run=True, only_user="dave") == [("me/a", "dave")]
+
+
+def test_missing_write_access_flags_pending_and_skips_own(monkeypatch):
+    from coop import board
+
+    monkeypatch.setattr(board, "list_registered_repos", lambda b: [board.BoardRepoEntry(r) for r in ("me/a", "bob/x", "bob/y", "bob/z")])
+    monkeypatch.setattr(board, "pending_invitations", lambda: [{"repository": {"full_name": "bob/y"}}])
+    monkeypatch.setattr(board, "run_gh", lambda args, check=True: "true" if "bob/z" in args[1] else "false")
+    assert board.missing_write_access("grp/board", "me") == [("bob/x", False), ("bob/y", True)]

@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from coop import __version__, sandbox
-from coop.board import GhError, list_registered_repos, pending_invitations
+from coop.board import GhError, access_hint, current_github_user, list_registered_repos, missing_write_access, pending_invitations
 from coop.config import detect_providers, load_config
 
 
@@ -33,6 +33,11 @@ def run_checks() -> list[dict]:
             checks.append(_c("board reachable", True, f"{cfg.board_repo}: {n} registered repos"))
         except GhError as e:
             checks.append(_c("board reachable", False, str(e)[:200], "re-run `coop init <board>` (it accepts a pending invitation to that board); otherwise check the board name or ask the owner to `coop invite` you"))
+        try:
+            blocked = missing_write_access(cfg.board_repo, current_github_user())
+            checks.append(_c("write access to board repos", not blocked, "all registered repos" if not blocked else "; ".join(access_hint(r, p) for r, p in blocked), "run the command above for each repo", required=False))
+        except GhError:
+            pass
         try:
             n = len(pending_invitations())
             checks.append(_c("pending invitations", True, f"{n} pending (list: `coop accept --list`)", required=False))

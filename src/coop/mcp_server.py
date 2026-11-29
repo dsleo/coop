@@ -36,7 +36,10 @@ def list_coop_issues(include_claimed: bool = False) -> list[dict]:
 @mcp.tool()
 def register_coop_repo(repo: str, default_budget: int = 100_000) -> str:
     """Register a GitHub repository (`owner/repo`, write access required) on the coop-board."""
-    return register_repo_on_board(require_board_repo(load_config()), repo, default_budget)
+    board = require_board_repo(load_config())
+    msg = register_repo_on_board(board, repo, default_budget)
+    invited = sync_access(board, current_github_user(), only_repo=repo)
+    return msg + "".join(f"\nInvited {u} to {r}." for r, u in invited)
 
 
 @mcp.tool()
