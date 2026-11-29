@@ -7,11 +7,12 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 
 import tomli_w
 
-from coop.config import TrustLevel
+from coop.config import TrustLevel, load_config
 
 SIZE_WEIGHTS = {"size:small": 30, "size:medium": 20, "size:large": 5}
 ISSUE_URL_RE = re.compile(r"github\.com/([^/]+/[^/]+)/issues/(\d+)")
@@ -306,6 +307,27 @@ def _to_issue(repo: str, item: dict[str, Any], budget: int) -> CoopIssue:
     )
 
 
+CLAIM_MARK = "coop-claim:"
+STALE_MARGIN_MINUTES = 30
+
+
+def claim_is_stale(repo: str, number: int) -> bool:
+    """A claim is stale when its timestamp comment is older than a run can last (max_minutes + margin)
+    and no open PR from a coop branch refers to the issue. Claims without a timestamp are never stale."""
+    raw = run_gh(["api", f"repos/{repo}/issues/{number}/comments", "--paginate", "--jq", ".[].body"], check=False)
+    stamps = [ln.split(CLAIM_MARK, 1)[1].split()[0] for ln in raw.splitlines() if ln.startswith(CLAIM_MARK) and len(ln.split()) > 1]
+    if not stamps:
+        return False
+    try:
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(stamps[-1])
+    except ValueError:
+        return False
+    if age < timedelta(minutes=load_config().max_minutes + STALE_MARGIN_MINUTES):
+        return False
+    heads = run_gh(["api", f"repos/{repo}/pulls", "-X", "GET", "-f", "state=open", "-f", "per_page=100", "--jq", ".[].head.ref"], check=False).split()
+    return not any(h.startswith("coop/") and f"-issue-{number}-" in h for h in heads)
+
+
 def fetch_open_coop_issues(board_repo: str, include_claimed: bool = False) -> list[CoopIssue]:
     """One API call per registered repo (the search API caps queries at 256 chars)."""
     issues: list[CoopIssue] = []
@@ -322,7 +344,8 @@ def fetch_open_coop_issues(board_repo: str, include_claimed: bool = False) -> li
                 continue
             issue = _to_issue(e.repo, item, e.default_budget)
             if not include_claimed and (LABEL_CLAIMED in issue.labels or issue.assignees):
-                continue
+                if LABEL_CLAIMED not in issue.labels or not claim_is_stale(e.repo, issue.number):
+                    continue
             issues.append(issue)
     return issues
 
@@ -371,10 +394,15 @@ def claim_issue(repo: str, number: int, me: str) -> bool:
         raise GhError(f"You need write access to {repo} to claim issues (ask the owner: `coop invite {me} {repo}`).")
     current = fetch_single_issue(repo, number)
     taken = LABEL_CLAIMED in current.labels or any(a.lower() != me.lower() for a in current.assignees)
+    if taken and LABEL_CLAIMED in current.labels and claim_is_stale(repo, number):
+        release_issue(repo, number, current.assignees)  # the helper's run died: free it and take it
+        taken = False
     if taken:
         return False  # already someone's: never take it over
     ensure_repo_labels(repo, only=(LABEL_CLAIMED,))
     run_gh(["issue", "edit", str(number), "--repo", repo, "--add-assignee", "@me", "--add-label", LABEL_CLAIMED])
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    run_gh(["issue", "comment", str(number), "--repo", repo, "--body", f"{CLAIM_MARK} {stamp} (claimed by {me} with coop; freed automatically if the run dies)"], check=False)
     assignees = sorted(a.lower() for a in fetch_single_issue(repo, number).assignees)
     if assignees and assignees[0] != me.lower():
         run_gh(["issue", "edit", str(number), "--repo", repo, "--remove-assignee", "@me"], check=False)
@@ -395,5 +423,6 @@ def flag_issue(repo: str, number: int, size: str | None = None, budget: int | No
     return labels
 
 
-def release_issue(repo: str, number: int) -> None:
-    run_gh(["issue", "edit", str(number), "--repo", repo, "--remove-assignee", "@me", "--remove-label", LABEL_CLAIMED], check=False)
+def release_issue(repo: str, number: int, assignees: list[str] | None = None) -> None:
+    who = ",".join(assignees) if assignees else "@me"
+    run_gh(["issue", "edit", str(number), "--repo", repo, "--remove-assignee", who, "--remove-label", LABEL_CLAIMED], check=False)

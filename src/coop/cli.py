@@ -23,6 +23,7 @@ from coop.board import (
     repo_invitees,
     invite_message,
     sync_access,
+    release_issue,
     missing_write_access,
     access_hint,
     create_board,
@@ -402,6 +403,17 @@ def trust(
     (t.repos if "/" in target else t.owners)[target.lstrip("@")] = level.value
     save_trust(t)
     console.print(f"[green]{target} -> {level.value}[/green]")
+
+
+@app.command()
+def release(issue_ref: str = typer.Argument(..., help="Issue URL, owner/repo#12, or a number in the current repo")) -> None:
+    """Give back an issue you claimed (e.g. you killed the run), so others can pick it."""
+    repo, number = parse_issue_ref(issue_ref, infer_current_repo() if issue_ref.isdigit() else None)
+    me = current_github_user()
+    if me.lower() not in (a.lower() for a in fetch_single_issue(repo, number).assignees):
+        raise typer.BadParameter(f"{repo}#{number} is not assigned to you ({me}).")
+    release_issue(repo, number)
+    console.print(f"[green]Released {repo}#{number}.[/green]")
 
 
 @app.command()

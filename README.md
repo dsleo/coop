@@ -276,7 +276,7 @@ Once a helper claims an issue (assigned to them + `coop-claimed`), `coop` will n
 
 - Two helpers starting in the same second are resolved by a tie-break (alphabetically first login keeps it).
 - Anyone with write access, such as you as the owner, can still change assignees or labels by hand.
-- If a helper's machine dies mid-run, the claim stays. The owner frees the issue by removing the assignee and the `coop-claimed` label on GitHub.
+- Each claim leaves a `coop-claim: <time>` comment. If the helper's machine dies mid-run, the claim expires on its own once it is older than `max_minutes` + 30 min and no open coop PR refers to the issue: it shows up again in `coop list` and the next helper can take it. Helpers can also free one right away with `coop release <issue>`. (Claims made before this change have no timestamp and never expire: remove the assignee and the `coop-claimed` label by hand.)
 
 ---
 
@@ -304,6 +304,7 @@ Token counts are **estimates** (see [Security](#security) for the hard stops: ti
 | `coop list [--all] [--json]` | Open `coop-help` issues across the board |
 | `coop run <url \| owner/repo#N>` | Work on one specific issue |
 | `coop flag <N> [-r owner/repo] [-s size] [-b tokens] [--no-invite]` | Open issue N for help; invites board members to the repo |
+| `coop release <issue>` | Give back an issue you claimed |
 | `coop sync-access [owner/repo] [--dry-run]` | Invite every board member to your repos that have open coop-help issues |
 | `coop register [owner/repo] [-b tokens]` / `coop unregister [owner/repo]` | Add / remove a repo on the board |
 | `coop repos` | Registered repos + your local trust tier |

@@ -132,6 +132,7 @@ def test_claim_refuses_issue_already_claimed_by_someone_else(monkeypatch):
     monkeypatch.setattr(board, "has_push_access", lambda r: True)
     monkeypatch.setattr(board, "fetch_single_issue", lambda r, n, b=0: issue(labels=["coop-claimed"]) if n == 1 else issue(labels=[]))
     called = []
+    monkeypatch.setattr(board, "claim_is_stale", lambda r, n: False)
     monkeypatch.setattr(board, "run_gh", lambda *a, **k: called.append(a) or "")
     assert board.claim_issue("alice/app", 1, "zed") is False
     assert not called  # nothing was edited on GitHub
@@ -321,3 +322,26 @@ def test_skill_copies_are_identical():
 
     root = Path(__file__).parent.parent
     assert (root / "skills/coop/SKILL.md").read_bytes() == (root / "src/coop/SKILL.md").read_bytes()
+
+
+def test_stale_claim_expires_only_without_open_pr(monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from coop import board
+
+    old = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(timespec="seconds")
+    new = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    pulls = {"v": ""}
+
+    def fake(args, check=True):
+        return pulls["v"] if args[1].endswith("/pulls") else f"hello\ncoop-claim: {fake.stamp} (claimed by bob)"
+
+    monkeypatch.setattr(board, "run_gh", fake)
+    fake.stamp = new
+    assert not board.claim_is_stale("a/b", 7)
+    fake.stamp = old
+    assert board.claim_is_stale("a/b", 7)
+    pulls["v"] = "coop/bob-issue-7-fix"
+    assert not board.claim_is_stale("a/b", 7)
+    monkeypatch.setattr(board, "run_gh", lambda args, check=True: "no stamp here")
+    assert not board.claim_is_stale("a/b", 7)
