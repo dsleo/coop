@@ -1,7 +1,7 @@
 # Architecture
 
 ## Pieces
-- **Board repo** (`<group>/coop-board`, private): one file, `repos.toml`, listing registered repos. No server, no workflows.
+- **Board repo** (`<group>/coop-board`, public or private): one file, `repos.toml`, listing registered repos. No server, no workflows.
 - **Labels** on each registered repo: `coop-help` (open for help), `coop-claimed` (someone is on it), optional `size:small|medium|large`.
 - **`coop` CLI** on each friend's machine, driving their own `claude` / `codex` / `gemini` login via `gh`.
 

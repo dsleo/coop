@@ -292,3 +292,10 @@ def test_missing_write_access_flags_pending_and_skips_own(monkeypatch):
     monkeypatch.setattr(board, "pending_invitations", lambda: [{"repository": {"full_name": "bob/y"}}])
     monkeypatch.setattr(board, "run_gh", lambda args, check=True: "true" if "bob/z" in args[1] else "false")
     assert board.missing_write_access("grp/board", "me") == [("bob/x", False), ("bob/y", True)]
+
+
+def test_skill_copies_are_identical():
+    from pathlib import Path
+
+    root = Path(__file__).parent.parent
+    assert (root / "skills/coop/SKILL.md").read_bytes() == (root / "src/coop/SKILL.md").read_bytes()
