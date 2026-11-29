@@ -19,6 +19,7 @@ from coop.config import RUNS_LOG, STATE_DIR, ProviderName, TrustLevel
 
 # Repo-local agent configs (hooks, MCP servers) are attacker-controlled in someone else's repo.
 AGENT_CONFIG_PATHS = (".claude", ".mcp.json", ".gemini", ".codex")
+INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")  # repo-controlled instructions, at any depth
 SECRET_NAME = re.compile(r"(^|/)(\.env(\..*)?|id_(rsa|ed25519|ecdsa)(\.pub)?|[^/]*\.(pem|key|p12|pfx)|credentials(\.json)?|\.npmrc|\.netrc)$")
 SECRET_CONTENT = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}"
@@ -206,6 +207,10 @@ def sanitize_workspace(repo_dir: Path, trust: TrustLevel) -> None:
                 shutil.rmtree(target, ignore_errors=True)
             elif target.exists() or target.is_symlink():
                 target.unlink(missing_ok=True)
+        for name in INSTRUCTION_FILES:
+            for f in repo_dir.rglob(name):
+                if ".git" not in f.relative_to(repo_dir).parts:
+                    f.unlink(missing_ok=True)
 
 
 def stage_changes(repo_dir: Path) -> tuple[list[str], list[str], str | None]:
@@ -215,7 +220,7 @@ def stage_changes(repo_dir: Path) -> tuple[list[str], list[str], str | None]:
     caller must then not push anything.
     """
     _git(repo_dir, "add", "-A")
-    _git(repo_dir, "reset", "-q", "--", *AGENT_CONFIG_PATHS, check=False)  # sanitizer deletions are not part of the PR
+    _git(repo_dir, "reset", "-q", "--", *AGENT_CONFIG_PATHS, *(f":(glob)**/{n}" for n in INSTRUCTION_FILES), check=False)  # sanitizer deletions are not part of the PR
     skipped: list[str] = []
     raw = _git(repo_dir, "-c", "core.quotepath=off", "diff", "--cached", "--raw", "--no-renames")
     for row in raw.splitlines():

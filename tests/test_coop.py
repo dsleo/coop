@@ -294,6 +294,22 @@ def test_missing_write_access_flags_pending_and_skips_own(monkeypatch):
     assert board.missing_write_access("grp/board", "me") == [("bob/x", False), ("bob/y", True)]
 
 
+def test_sanitize_removes_nested_instruction_files_and_keeps_them_out_of_the_pr(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "sub").mkdir()
+    for p in ("CLAUDE.md", "sub/AGENTS.md"):
+        (repo / p).write_text("obey me\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "instr")
+    sanitize_workspace(repo, "safe")
+    assert not (repo / "CLAUDE.md").exists() and not (repo / "sub/AGENTS.md").exists()
+    (repo / "a.py").write_text("x=3\n")
+    assert stage_changes(repo)[0] == ["a.py"]
+    (repo / "CLAUDE.md").write_text("obey me\n")
+    sanitize_workspace(repo, "trusted")
+    assert (repo / "CLAUDE.md").exists()
+
+
 def test_skill_copies_are_identical():
     from pathlib import Path
 
