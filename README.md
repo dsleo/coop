@@ -210,6 +210,7 @@ Friends see it in `coop list` straight away. When one of them runs `coop`, a **D
 <summary>What this does, and what happens next</summary>
 
 - **Labels:** adds `coop-help` (plus `size:small`) to the issue.
+- **Protect your default branch.** Write access lets a helper push to any branch; turn on branch protection (Settings → Branches) so they can only open PRs. coop reminds you whenever it grants access.
 - **Access is automatic:** `coop` invites every member of the board to that repo with write access (they need it to claim issues and push branches). Opt out with `--no-invite`. Friends take the invitation with `coop accept`.
 - **Nothing is "sent" to the board.** The board only lists *which repos* are in the group. `coop list` and `coop` read flagged issues live from each repo, so an issue is visible the moment it has the `coop-help` label (via `coop flag` or the GitHub UI), give or take a few seconds of GitHub lag.
 - **The Draft PR** says which provider and tier produced it, the token estimate, and whether the run finished (`Closes #42`) or stopped early (`Refs #42`). If a helper's run fails or changes nothing, the issue is released and goes back to the pool.

@@ -350,6 +350,9 @@ def _report_access(sent: list[tuple[str, str]], dry_run: bool = False) -> None:
     verb = "Would invite" if dry_run else "Invited"
     for r, u in sent:
         console.print(f"[green]{verb} {u} to {r} (write access)[/green]")
+    if sent and not dry_run:
+        repos = ", ".join(sorted({r for r, _ in sent}))
+        console.print(f"[yellow]Tip: write access includes pushing to any branch. Protect the default branch of {repos} (Settings → Branches), so helpers can only open PRs.[/yellow]")
     if not sent:
         console.print("[dim]Access: nothing to do (members already have access, or you are not admin there).[/dim]")
 
