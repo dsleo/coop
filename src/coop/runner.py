@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import collections
 import os
 import re
 import shutil
@@ -19,7 +20,10 @@ from coop.config import RUNS_LOG, STATE_DIR, ProviderName, TrustLevel
 
 # Repo-local agent configs (hooks, MCP servers) are attacker-controlled in someone else's repo.
 AGENT_CONFIG_PATHS = (".claude", ".mcp.json", ".gemini", ".codex")
-INSTRUCTION_FILES = ("CLAUDE.md", "AGENTS.md", "GEMINI.md")  # repo-controlled instructions, at any depth
+INSTRUCTION_FILES = ("CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md")  # repo-controlled instructions
+# both lists are removed at any depth and matched case-insensitively (the default macOS filesystem is)
+UNSAFE_NAMES = {n.lower() for n in (*AGENT_CONFIG_PATHS, *INSTRUCTION_FILES)}
+CLOSING_KEYWORD = re.compile(r"(?i)\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b(\s*:?\s*)(?=\S*#\d)")
 SECRET_NAME = re.compile(r"(^|/)(\.env(\..*)?|id_(rsa|ed25519|ecdsa)(\.pub)?|[^/]*\.(pem|key|p12|pfx)|credentials(\.json)?|\.npmrc|\.netrc)$")
 SECRET_CONTENT = re.compile(
     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}"
@@ -39,6 +43,7 @@ class RunResult:
     pr_url: str | None
     changed_files: list[str]
     skipped_files: list[str] = field(default_factory=list)
+    message: str = ""  # the agent's final message, or the tail of its output when it failed
 
     @property
     def budget_exceeded(self) -> bool:
@@ -57,15 +62,13 @@ def scrubbed_env(trust: TrustLevel) -> dict[str, str]:
 
 def build_agent_command(provider: ProviderName, prompt: str, trust: TrustLevel, max_turns: int = 25) -> list[str]:
     if provider == "claude":
-        tools = {
-            "safe": "Read,Edit,Write,Glob,Grep",
-            "verified": "Read,Edit,Write,Glob,Grep,Bash(pytest:*),Bash(npm test:*),Bash(cargo test:*),Bash(go test:*)",
-            "trusted": "Read,Edit,Write,Glob,Grep,Bash",
-        }[trust]
+        base = "Read,Edit,Write,Glob,Grep"
+        tests = "Bash(pytest:*),Bash(npm test:*),Bash(cargo test:*),Bash(go test:*)"
+        tools = {"safe": base, "verified": f"{base},{tests}", "trusted": f"{base},Bash"}[trust]
         cmd = ["claude", "-p", prompt, "--output-format", "stream-json", "--verbose", "--max-turns", str(max_turns), "--allowedTools", tools]
         if trust != "trusted":
             # the helper's own user settings (Bash allow rules, hooks, MCP servers) must not widen the tier
-            cmd += ["--tools", tools.replace("Bash(pytest:*),Bash(npm test:*),Bash(cargo test:*),Bash(go test:*)", "Bash"), "--setting-sources", "project", "--strict-mcp-config"]
+            cmd += ["--tools", f"{base},Bash" if trust == "verified" else base, "--setting-sources", "project", "--strict-mcp-config", "--no-session-persistence"]
         return cmd
     if provider == "codex":
         # Codex cannot disable its shell tool; its own sandbox limits writes to the workspace and blocks network.
@@ -91,6 +94,7 @@ def build_prompt(issue: CoopIssue, trust: TrustLevel, max_tokens: int) -> str:
         f"Title: {issue.title}\n\nDescription:\n{issue.body}\n\n"
         f"Constraints:\n- Budget: about {max_tokens:,} tokens. Be concise.\n- {mode}\n"
         f"- Do not run git push or gh; the outer coop runner handles branches and PRs.\n"
+        f"- End with a short final message: what you did, what you left out, what you could not verify.\n"
     )
 
 
@@ -148,12 +152,14 @@ def run_agent(
     max_tokens: int,
     max_seconds: int,
     on_progress: Callable[[int, str], None] | None = None,
-) -> tuple[int, str]:
-    """Run the agent; returns (tokens, status) with status in complete|budget|timeout|failed."""
+) -> tuple[int, str, str]:
+    """Run the agent; returns (tokens, status, message) with status in complete|budget|timeout|failed.
+    `message` is the agent's final message, or the tail of its non-JSON output if it gave none."""
     proc = subprocess.Popen(
         cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True
     )
-    usage, status = Usage(provider), "complete"
+    usage, status, final = Usage(provider), "complete", ""
+    tail: collections.deque[str] = collections.deque(maxlen=10)
     timed_out = threading.Event()
 
     def on_timeout() -> None:
@@ -168,9 +174,14 @@ def run_agent(
             try:
                 event = json.loads(line)
             except json.JSONDecodeError:
+                tail.append(line.rstrip())
                 continue
             if not isinstance(event, dict):
                 continue
+            if event.get("type") == "result" and isinstance(event.get("result"), str):
+                final = event["result"]
+            elif isinstance(event.get("item"), dict) and event["item"].get("type") == "agent_message":  # codex
+                final = str(event["item"].get("text") or final)
             tokens = usage.feed(event)
             if on_progress:
                 on_progress(tokens, str(event.get("type", "working")))
@@ -190,7 +201,7 @@ def run_agent(
         status = "timeout"
     elif status == "complete" and proc.returncode != 0:
         status = "failed"
-    return usage.total, status
+    return usage.total, status, final or "\n".join(tail)
 
 
 # ---------------------------------------------------------------- git handling
@@ -204,17 +215,20 @@ def _git(repo_dir: Path, *args: str, check: bool = True) -> str:
 
 
 def sanitize_workspace(repo_dir: Path, trust: TrustLevel) -> None:
-    if trust != "trusted":
-        for rel in AGENT_CONFIG_PATHS:
-            target = repo_dir / rel
-            if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target, ignore_errors=True)
-            elif target.exists() or target.is_symlink():
-                target.unlink(missing_ok=True)
-        for name in INSTRUCTION_FILES:
-            for f in repo_dir.rglob(name):
-                if ".git" not in f.relative_to(repo_dir).parts:
-                    f.unlink(missing_ok=True)
+    if trust == "trusted":
+        return
+    for dirpath, dirs, files in os.walk(repo_dir):
+        if Path(dirpath) == repo_dir and ".git" in dirs:
+            dirs.remove(".git")
+        for name in [*dirs, *files]:
+            if name.lower() in UNSAFE_NAMES:
+                target = Path(dirpath) / name
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target, ignore_errors=True)
+                else:
+                    target.unlink(missing_ok=True)
+                if name in dirs:
+                    dirs.remove(name)
 
 
 def stage_changes(repo_dir: Path) -> tuple[list[str], list[str], str | None]:
@@ -224,7 +238,7 @@ def stage_changes(repo_dir: Path) -> tuple[list[str], list[str], str | None]:
     caller must then not push anything.
     """
     _git(repo_dir, "add", "-A")
-    _git(repo_dir, "reset", "-q", "--", *AGENT_CONFIG_PATHS, *(f":(glob)**/{n}" for n in INSTRUCTION_FILES), check=False)  # sanitizer deletions are not part of the PR
+    _git(repo_dir, "reset", "-q", "--", *(f":(glob,icase)**/{n}{tail}" for n in (*AGENT_CONFIG_PATHS, *INSTRUCTION_FILES) for tail in ("", "/**")), check=False)  # sanitizer deletions are not part of the PR
     skipped: list[str] = []
     raw = _git(repo_dir, "-c", "core.quotepath=off", "diff", "--cached", "--raw", "--no-renames")
     for row in raw.splitlines():
@@ -239,6 +253,26 @@ def stage_changes(repo_dir: Path) -> tuple[list[str], list[str], str | None]:
     leak = SECRET_CONTENT.search(added)
     staged = [p for p in _git(repo_dir, "-c", "core.quotepath=off", "diff", "--cached", "--name-only").splitlines() if p]
     return staged, skipped, leak.group(0)[:12] + "…" if leak else None
+
+
+def _quote(text: str) -> str:
+    """The agent's words in a blockquote, closing keywords defused so they cannot close issues on merge."""
+    text = CLOSING_KEYWORD.sub(r"\1 (ref) \2", text.strip()[:4000])
+    return "\n".join("> " + ln for ln in text.splitlines())
+
+
+def agent_login(provider: ProviderName) -> tuple[bool, str]:
+    """(ok, who). Only claude has a login check; the others are assumed fine."""
+    if provider != "claude":
+        return True, f"{provider} (login not checked)"
+    try:
+        p = subprocess.run(["claude", "auth", "status"], capture_output=True, text=True, timeout=20)
+        info = json.loads(p.stdout)
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        return True, "claude (login not checked)"  # old CLI without `auth status`: do not block
+    if not info.get("loggedIn"):
+        return False, "claude is logged out: run `claude` and log in"
+    return True, f"{info.get('email') or 'unknown account'} ({info.get('subscriptionType') or info.get('authMethod') or 'claude'})"
 
 
 def prepare_worktree(repo: str, issue_number: int, user: str) -> tuple[Path, str]:
@@ -266,7 +300,7 @@ def execute_coop_run(
         cmd = build_agent_command(provider, build_prompt(issue, trust, max_tokens), trust, max_turns)
         if trust != "trusted" and sandbox.available():
             cmd = sandbox.wrap(cmd, repo_dir)
-        tokens, status = run_agent(cmd, repo_dir, scrubbed_env(trust), provider, max_tokens, max_minutes * 60, on_progress)
+        tokens, status, message = run_agent(cmd, repo_dir, scrubbed_env(trust), provider, max_tokens, max_minutes * 60, on_progress)
 
         staged, skipped, leak = stage_changes(repo_dir)
         if leak:
@@ -282,11 +316,12 @@ def execute_coop_run(
                 f"- **Provider:** `{provider}`\n- **Trust tier:** `{trust}`\n"
                 f"- **Tokens (estimate):** `{tokens:,}` / `{max_tokens:,}`\n- **Outcome:** `{status}`\n"
                 + (f"- **Not included (unsafe paths):** {', '.join(f'`{s}`' for s in skipped)}\n" if skipped else "")
-                + f"\n{'Refs' if partial else 'Closes'} #{issue.number}\n\nThis is a draft: please review before merging."
+                + (f"\n### Agent's final message\n\n{_quote(message)}\n" if message else "")
+                + f"\nRefs #{issue.number}\n\nThis is a draft: please review before merging. It does not close the issue by itself: the agent may have left parts out."
             )
             pr_url = run_gh(["pr", "create", "--repo", issue.repo, "--head", branch, "--draft", "--title", f"[coop] {issue.title}", "--body", body])
 
-        res = RunResult(issue.url, provider, trust, tokens, max_tokens, status, branch, pr_url, staged, skipped)
+        res = RunResult(issue.url, provider, trust, tokens, max_tokens, status, branch, pr_url, staged, skipped, message)
         record_run(res)
         return res
     finally:

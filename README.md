@@ -79,7 +79,7 @@ Tools exposed: `coop_doctor`, `list_coop_issues`, `register_coop_repo`, `flag_co
 - ask you before installing software, creating repos, inviting people, accepting invitations or running `coop`;
 - never raise a trust tier or use `--include-own` unless you explicitly ask.
 
-For scripts and agents every read command has `--json` (`list`, `repos`, `stats`, `doctor`, `accept --list`), and `run`/`auto` print a JSON result with the Draft PR URL. `coop doctor` exits non-zero until the setup is complete and prints the exact `fix` command for each gap.
+For scripts and agents every read command has `--json` (`list`, `repos`, `stats`, `doctor`, `accept --list`), and `run`/`auto` print a JSON result with the Draft PR URL (exit code 1 if a run failed; `message` carries the agent's last words). `coop doctor` exits non-zero until the setup is complete and prints the exact `fix` command for each gap.
 
 ## Two roles
 
@@ -213,7 +213,7 @@ Friends see it in `coop list` straight away. When one of them runs `coop`, a **D
 - **Protect your default branch.** Write access lets a helper push to any branch; turn on branch protection (Settings → Branches) so they can only open PRs. coop reminds you whenever it grants access.
 - **Access is automatic:** `coop` invites every member of the board to that repo with write access (they need it to claim issues and push branches). Opt out with `--no-invite`. Friends take the invitation with `coop accept`.
 - **Nothing is "sent" to the board.** The board only lists *which repos* are in the group. `coop list` and `coop` read flagged issues live from each repo, so an issue is visible the moment it has the `coop-help` label (via `coop flag` or the GitHub UI), give or take a few seconds of GitHub lag.
-- **The Draft PR** says which provider and tier produced it, the token estimate, and whether the run finished (`Closes #42`) or stopped early (`Refs #42`). If a helper's run fails or changes nothing, the issue is released and goes back to the pool.
+- **The Draft PR** says which provider and tier produced it, the token estimate, and the agent's own final message (what it did, left out and could not verify), and always `Refs #42`: the owner closes the issue after reviewing, since the agent may have left parts out. If a helper's run fails or changes nothing, the issue is released (the claim comment is removed) and goes back to the pool. A claim is only taken after `claude auth status` confirms the login.
 
 </details>
 
@@ -341,7 +341,7 @@ Always, regardless of tier:
 - Everything lands as a **Draft PR**. Read the diff before merging.
 
 Limits you should know about:
-- The OS sandbox (blocks reading file contents in your home directory except what the agent CLIs need to start and log in, blocks writing outside the clone/temp/CLI config dirs, and keeps your agent settings, hooks and `~/.local/bin` read-only) is **macOS only**. On Linux only the tool restrictions apply; run coop in a container for more.
+- The OS sandbox (blocks reading file contents in your home directory except what the agent CLIs need to start and log in, blocks writing outside the clone/temp/CLI config dirs, and keeps your agent settings, hooks, `~/.claude.json`, `~/.local/bin`, coop's own install and the npx cache read-only; claude runs with `--no-session-persistence` so it needs no transcript writes, and other sessions' transcripts are unreadable) is **macOS only**. On Linux only the tool restrictions apply; run coop in a container for more.
 - Token counts are **estimates** (cache reads aren't counted; Gemini reports only at the end). The reliable hard stops are `max_minutes` (default 20) and, for Claude, `max_turns` (default 25).
 - Claiming is best effort, not a lock: see [Claims](#claims).
 - Board members get **write access** to every repo you flag, via automatic invites. Only invite people to the board you trust with that.

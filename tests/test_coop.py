@@ -132,7 +132,7 @@ def test_claim_refuses_issue_already_claimed_by_someone_else(monkeypatch):
     monkeypatch.setattr(board, "has_push_access", lambda r: True)
     monkeypatch.setattr(board, "fetch_single_issue", lambda r, n, b=0: issue(labels=["coop-claimed"]) if n == 1 else issue(labels=[]))
     called = []
-    monkeypatch.setattr(board, "claim_is_stale", lambda r, n: False)
+    monkeypatch.setattr(board, "claim_is_stale", lambda r, n, a: False)
     monkeypatch.setattr(board, "run_gh", lambda *a, **k: called.append(a) or "")
     assert board.claim_issue("alice/app", 1, "zed") is False
     assert not called  # nothing was edited on GitHub
@@ -325,26 +325,70 @@ def test_skill_copies_are_identical():
 
 
 def test_stale_claim_expires_only_without_open_pr(monkeypatch):
+    import json
     from datetime import datetime, timedelta, timezone
 
     from coop import board
 
-    old = (datetime.now(timezone.utc) - timedelta(hours=3)).isoformat(timespec="seconds")
-    new = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    pulls = {"v": ""}
+    iso = lambda h: (datetime.now(timezone.utc) + timedelta(hours=h)).isoformat(timespec="seconds")
+    state = {"comments": [], "pulls": ""}
 
     def fake(args, check=True):
-        return pulls["v"] if args[1].endswith("/pulls") else f"hello\ncoop-claim: {fake.stamp} (claimed by bob)"
+        return state["pulls"] if args[1].endswith("/pulls") else "\n".join(json.dumps(c) for c in state["comments"])
 
     monkeypatch.setattr(board, "run_gh", fake)
-    fake.stamp = new
-    assert not board.claim_is_stale("a/b", 7)
-    fake.stamp = old
-    assert board.claim_is_stale("a/b", 7)
-    pulls["v"] = "coop/bob-issue-7-fix"
-    assert not board.claim_is_stale("a/b", 7)
+    stale = lambda who=("bob",): board.claim_is_stale("a/b", 7, list(who))
+    state["comments"] = [["bob", f"coop-claim: {iso(0)} (claimed by bob)"]]
+    assert not stale()
+    state["comments"] = [["bob", f"coop-claim: {iso(-3)} (claimed by bob)"]]
+    assert stale()
+    state["pulls"] = "coop/bob-issue-7-fix"
+    assert not stale()
+    state["pulls"] = ""
+    # the claimer's own expiry wins over this user's max_minutes
+    state["comments"] = [["bob", f"coop-claim: {iso(-3)} until={iso(2)} (claimed by bob)"]]
+    assert not stale()
+    # junk from other users, naive timestamps and future timestamps cannot break or pin a claim
+    state["comments"] = [["mallory", f"coop-claim: {iso(0)}"], ["bob", "coop-claim: 2026-01-01T00:00:00"], ["bob", f"coop-claim: {iso(-3)}"]]
+    assert stale()
+    state["comments"] = [["bob", f"coop-claim: {iso(-3)}"], ["mallory", f"coop-claim: {iso(5)}"]]
+    assert stale()
+    state["comments"] = [["bob", f"coop-claim: {iso(50)}"]]
+    assert not stale()  # future claim ignored: nothing to expire on
     monkeypatch.setattr(board, "run_gh", lambda args, check=True: "no stamp here")
-    assert not board.claim_is_stale("a/b", 7)
+    assert not stale()
+
+
+def test_sanitizer_is_case_insensitive_and_nested(tmp_path):
+    repo = make_repo(tmp_path)
+    (repo / "sub/.Claude").mkdir(parents=True)
+    (repo / "sub/.Claude/x").write_text("hook")
+    (repo / "claude.md").write_text("obey me\n")
+    (repo / "sub/CLAUDE.local.md").write_text("obey me\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "instr")
+    sanitize_workspace(repo, "safe")
+    assert not (repo / "sub/.Claude").exists() and not (repo / "claude.md").exists() and not (repo / "sub/CLAUDE.local.md").exists()
+    (repo / "a.py").write_text("x=3\n")
+    assert stage_changes(repo)[0] == ["a.py"]
+
+
+def test_run_agent_returns_the_agents_last_message_or_output_tail(tmp_path):
+    import sys
+
+    from coop.runner import run_agent
+
+    def go(script):
+        return run_agent([sys.executable, "-c", script], tmp_path, {}, "claude", 10**9, 30)
+
+    assert go('print(\'{"type":"result","result":"Failed to authenticate"}\'); raise SystemExit(1)') == (0, "failed", "Failed to authenticate")
+    assert go("print('boom'); raise SystemExit(1)")[1:] == ("failed", "boom")
+
+
+def test_pr_quote_defuses_closing_keywords():
+    from coop.runner import _quote
+
+    assert "Closes #2" not in _quote("All done. Closes #2\nfixes owner/repo#3") and "> " in _quote("hi")
 
 
 @pytest.mark.skipif(not sandbox.available(), reason="macOS only")
@@ -362,3 +406,5 @@ def test_sandbox_hides_home_files_and_protects_agent_settings(tmp_path):
     assert run(f"cat '{home}/.claude/session.json'") == 0
     assert run(f"echo x > '{home}/.claude/session.json'") == 0
     assert run(f"echo x >> '{home}/.claude/settings.json'") != 0
+    (home / ".claude.json").write_text("{}")
+    assert run(f"echo x >> '{home}/.claude.json'") != 0

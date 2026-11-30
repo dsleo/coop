@@ -15,7 +15,7 @@ from rich.table import Table
 
 from coop import sandbox
 from coop import doctor as doctor_mod
-from coop.auto import claim_and_run, run_auto_once
+from coop.auto import claim_and_run, require_agent_login, run_auto_once
 from coop.board import (
     GhError,
     accept_invitation,
@@ -81,6 +81,8 @@ def _report(res) -> None:
     console.print(f"[bold]Outcome:[/bold] {res.status} — ~{res.tokens_used:,} / {res.max_tokens:,} tokens (estimate)")
     if res.skipped_files:
         console.print(f"[yellow]Left out as unsafe:[/yellow] {', '.join(res.skipped_files)}")
+    if res.status == "failed" and res.message:
+        console.print(f"[red]The agent said:[/red]\n{res.message}")
     if res.pr_url:
         console.print(f"[green]Opened Draft PR:[/green] {res.pr_url}")
     else:
@@ -103,6 +105,7 @@ def _res_dict(issue, res) -> dict:
         "tokens_used": res.tokens_used,
         "max_tokens": res.max_tokens,
         "skipped_files": res.skipped_files,
+        "message": res.message,
     }
 
 
@@ -129,6 +132,8 @@ def _auto(provider: Provider | None, max_tokens: int | None, count: int, include
         _report(out[1])
     if json_out:
         emit({"status": "completed" if results else "empty", "runs": results})
+        if any(r["status"] == "failed" for r in results):
+            raise typer.Exit(1)
 
 
 def _spinner_hook():
@@ -441,7 +446,8 @@ def run(
         console.quiet = True
         res = claim_and_run(issue, cfg, prov, cap, level, me, not no_claim)
         emit(_res_dict(issue, res))
-        return
+        raise typer.Exit(1 if res.status == "failed" else 0)
+    console.print(f"[dim]Running as {require_agent_login(prov)}[/dim]")
     res = _progress_runner(prov, level, cap, lambda hook: claim_and_run(issue, cfg, prov, cap, level, me, not no_claim, hook))
     _report(res)
 

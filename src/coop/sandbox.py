@@ -12,7 +12,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-SECRET_DIRS = [".ssh", ".aws", ".gnupg", ".config/gh", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", ".npmrc"]
+SECRET_DIRS = [
+    ".ssh", ".aws", ".gnupg", ".config/gh", ".config/gcloud", ".azure", ".kube", ".docker", ".netrc", ".npmrc",
+    ".claude/projects", ".claude/history.jsonl", ".claude/CLAUDE.md",  # other sessions' transcripts and the helper's global instructions
+    ".cache/huggingface", ".huggingface", ".cargo/credentials", ".cargo/credentials.toml",
+]
 WRITABLE_HOME = [".claude", ".codex", ".gemini", ".cache", ".local", ".npm", "Library/Caches", "Library/Logs"]
 WRITABLE_HOME_REGEX = [r"\.claude\.json.*", r"\.gemini.*", r"\.codex.*"]
 # Home is unreadable except for what the agent CLIs and their runtimes need to start and authenticate.
@@ -26,6 +30,7 @@ PROTECTED_HOME = [
     ".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md", ".claude/hooks", ".claude/commands", ".claude/agents",
     ".claude/skills", ".claude/plugins", ".claude/keybindings.json", ".codex/config.toml", ".codex/AGENTS.md", ".codex/hooks",
     ".gemini/settings.json", ".gemini/GEMINI.md", ".gemini/extensions", ".local/bin",
+    ".claude/projects", ".claude.json", ".local/share/uv", ".npm/_npx",  # later sessions read these; coop's own code; npx cache used by MCP servers
 ]
 
 

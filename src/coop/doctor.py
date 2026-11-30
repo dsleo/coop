@@ -9,6 +9,7 @@ import sys
 from coop import __version__, sandbox
 from coop.board import GhError, access_hint, current_github_user, list_registered_repos, missing_write_access, pending_invitations
 from coop.config import detect_providers, load_config
+from coop.runner import agent_login
 
 
 def _c(name: str, ok: bool, detail: str, fix: str | None = None, required: bool = True) -> dict:
@@ -26,6 +27,9 @@ def run_checks() -> list[dict]:
     providers = detect_providers()
     checks.append(_c("an AI CLI (claude/codex/gemini)", bool(providers), ", ".join(providers) or "none on PATH", "install one and log in to your subscription, e.g. `npm i -g @anthropic-ai/claude-code` then `claude`"))
     cfg = load_config()
+    if "claude" in providers:
+        ok, who = agent_login("claude")
+        checks.append(_c("claude logged in", ok, who, "run `claude` in a terminal and log in (the USER must do this)", required=cfg.default_provider == "claude"))
     checks.append(_c("coop configured", bool(cfg.board_repo), cfg.board_repo or "no board set", "coop init <owner>/coop-board  (ask the user for the board name)"))
     if cfg.board_repo and authed:
         try:

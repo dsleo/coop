@@ -329,18 +329,33 @@ CLAIM_MARK = "coop-claim:"
 STALE_MARGIN_MINUTES = 30
 
 
-def claim_is_stale(repo: str, number: int) -> bool:
-    """A claim is stale when its timestamp comment is older than a run can last (max_minutes + margin)
-    and no open PR from a coop branch refers to the issue. Claims without a timestamp are never stale."""
-    raw = run_gh(["api", f"repos/{repo}/issues/{number}/comments", "--paginate", "--jq", ".[].body"], check=False)
-    stamps = [ln.split(CLAIM_MARK, 1)[1].split()[0] for ln in raw.splitlines() if ln.startswith(CLAIM_MARK) and len(ln.split()) > 1]
-    if not stamps:
-        return False
+def _claim_expiry(body: str) -> datetime | None:
+    """Expiry written in a claim comment (`until=`), else its timestamp plus this user's run limit. None if malformed."""
+    parts = body.split()
     try:
-        age = datetime.now(timezone.utc) - datetime.fromisoformat(stamps[-1])
-    except ValueError:
-        return False
-    if age < timedelta(minutes=load_config().max_minutes + STALE_MARGIN_MINUTES):
+        stamp = datetime.fromisoformat(parts[1])
+        until = next((datetime.fromisoformat(p[6:]) for p in parts if p.startswith("until=")), None)
+        now = datetime.now(timezone.utc)
+        if stamp > now + timedelta(minutes=5):  # a claim from the future
+            return None
+        return until or stamp + timedelta(minutes=load_config().max_minutes + STALE_MARGIN_MINUTES)
+    except (IndexError, ValueError, TypeError):  # TypeError: naive vs aware datetimes
+        return None
+
+
+def claim_is_stale(repo: str, number: int, assignees: list[str]) -> bool:
+    """A claim is stale when its expiry has passed and no open PR from a coop branch refers to the issue.
+    Only `coop-claim:` comments written by a current assignee count; anyone else's are ignored."""
+    raw = run_gh(["api", f"repos/{repo}/issues/{number}/comments", "--paginate", "--jq", '.[] | [.user.login // "", .body] | @json'], check=False)
+    who, expiry = {a.lower() for a in assignees}, None
+    for ln in raw.splitlines():
+        try:
+            login, body = json.loads(ln)
+        except ValueError:
+            continue
+        if login.lower() in who and body.startswith(CLAIM_MARK):
+            expiry = _claim_expiry(body) or expiry
+    if expiry is None or datetime.now(timezone.utc) < expiry:
         return False
     heads = run_gh(["api", f"repos/{repo}/pulls", "-X", "GET", "-f", "state=open", "-f", "per_page=100", "--jq", ".[].head.ref"], check=False).split()
     return not any(h.startswith("coop/") and f"-issue-{number}-" in h for h in heads)
@@ -366,7 +381,7 @@ def _issues_of(entries: list[BoardRepoEntry], include_claimed: bool) -> list[Coo
                 continue
             issue = _to_issue(e.repo, item, e.default_budget)
             if not include_claimed and (LABEL_CLAIMED in issue.labels or issue.assignees):
-                if LABEL_CLAIMED not in issue.labels or not claim_is_stale(e.repo, issue.number):
+                if LABEL_CLAIMED not in issue.labels or not claim_is_stale(e.repo, issue.number, issue.assignees):
                     continue
             issues.append(issue)
     return issues
@@ -426,15 +441,16 @@ def claim_issue(repo: str, number: int, me: str) -> bool:
         raise GhError(f"You need write access to {repo} to claim issues (ask the owner: `coop invite {me} {repo}`).")
     current = fetch_single_issue(repo, number)
     taken = LABEL_CLAIMED in current.labels or any(a.lower() != me.lower() for a in current.assignees)
-    if taken and LABEL_CLAIMED in current.labels and claim_is_stale(repo, number):
+    if taken and LABEL_CLAIMED in current.labels and claim_is_stale(repo, number, current.assignees):
         release_issue(repo, number, current.assignees)  # the helper's run died: free it and take it
         taken = False
     if taken:
         return False  # already someone's: never take it over
     ensure_repo_labels(repo, only=(LABEL_CLAIMED,))
     run_gh(["issue", "edit", str(number), "--repo", repo, "--add-assignee", "@me", "--add-label", LABEL_CLAIMED])
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    run_gh(["issue", "comment", str(number), "--repo", repo, "--body", f"{CLAIM_MARK} {stamp} (claimed by {me} with coop; freed automatically if the run dies)"], check=False)
+    now = datetime.now(timezone.utc)
+    stamp, until = (t.isoformat(timespec="seconds") for t in (now, now + timedelta(minutes=load_config().max_minutes + STALE_MARGIN_MINUTES)))
+    run_gh(["issue", "comment", str(number), "--repo", repo, "--body", f"{CLAIM_MARK} {stamp} until={until} (claimed by {me} with coop; freed automatically if the run dies)"], check=False)
     assignees = sorted(a.lower() for a in fetch_single_issue(repo, number).assignees)
     if assignees and assignees[0] != me.lower():
         run_gh(["issue", "edit", str(number), "--repo", repo, "--remove-assignee", "@me"], check=False)
@@ -459,5 +475,12 @@ def flag_issue(repo: str, number: int, size: str | None = None, budget: int | No
 
 def release_issue(repo: str, number: int, assignees: list[str] | None = None) -> None:
     who = ",".join(assignees) if assignees else "@me"
+    # drop the claim comments too, so a failed run does not leave clutter on the owner's issue
+    authors = assignees or [current_github_user()]
+    ids = run_gh(["api", f"repos/{repo}/issues/{number}/comments", "--paginate", "--jq", '.[] | select(.body | startswith("coop-claim:")) | [.id, .user.login] | @tsv'], check=False)
+    for ln in ids.splitlines():
+        cid, _, login = ln.partition("\t")
+        if login.lower() in {a.lower() for a in authors}:
+            run_gh(["api", "-X", "DELETE", f"repos/{repo}/issues/comments/{cid}"], check=False)
     run_gh(["issue", "edit", str(number), "--repo", repo, "--remove-assignee", who, "--remove-label", LABEL_CLAIMED], check=False)
     refresh_board_readme()

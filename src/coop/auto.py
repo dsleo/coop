@@ -6,10 +6,17 @@ from typing import Callable
 
 from coop.board import CoopIssue, GhError, claim_issue, current_github_user, fetch_open_coop_issues, release_issue, select_auto_issue
 from coop.config import CoopConfig, ProviderName, TrustLevel, effective_trust, load_trust, require_board_repo
-from coop.runner import RunResult, execute_coop_run
+from coop.runner import RunResult, agent_login, execute_coop_run
 
 OnPick = Callable[[CoopIssue, TrustLevel, int], None]
 OnProgress = Callable[[int, str], None]
+
+
+def require_agent_login(provider: ProviderName) -> str:
+    ok, who = agent_login(provider)
+    if not ok:
+        raise GhError(who)
+    return who
 
 
 def claim_and_run(
@@ -23,6 +30,8 @@ def claim_and_run(
     on_progress: OnProgress | None = None,
 ) -> RunResult:
     """Claim, run, and release the claim again if the run failed or produced nothing."""
+    if claim:
+        require_agent_login(provider)  # cheap check first: do not claim what cannot start
     if claim and not claim_issue(issue.repo, issue.number, me):
         raise GhError(f"{issue.repo}#{issue.number} is already claimed by someone else (see `coop list --all`).")
     try:
@@ -44,6 +53,7 @@ def run_auto_once(
     on_progress: OnProgress | None = None,
 ) -> tuple[CoopIssue, RunResult] | None:
     board = require_board_repo(cfg)
+    require_agent_login(provider)
     me, trust = current_github_user(), load_trust()
     issues = fetch_open_coop_issues(board)
     trust_of = lambda i: effective_trust(i.repo, i.author, trust)
