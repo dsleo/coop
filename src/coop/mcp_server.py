@@ -73,7 +73,7 @@ def run_coop_issue(issue_url: str, provider: ProviderName | None = None, max_tok
     cfg = load_config()
     repo, number = parse_issue_ref(issue_url)
     issue = fetch_single_issue(repo, number, cfg.default_max_tokens)
-    cap = max_tokens or cfg.default_max_tokens
+    cap = max_tokens or issue.default_budget  # a budget:<N> label on the issue wins, like `coop run`
     res = claim_and_run(issue, cfg, provider or cfg.default_provider, cap, effective_trust(repo, issue.author), current_github_user())
     return _summary(res)
 

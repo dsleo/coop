@@ -27,6 +27,12 @@ def run_checks() -> list[dict]:
     providers = detect_providers()
     checks.append(_c("an AI CLI (claude/codex/gemini)", bool(providers), ", ".join(providers) or "none on PATH", "install one and log in to your subscription, e.g. `npm i -g @anthropic-ai/claude-code` then `claude`"))
     cfg = load_config()
+    for p in providers:  # on PATH is not enough: a half-installed npm package fails at spawn
+        try:
+            runs = subprocess.run([p, "--version"], capture_output=True, timeout=30).returncode == 0
+        except (OSError, subprocess.TimeoutExpired):
+            runs = False
+        checks.append(_c(f"{p} runs", runs, "ok" if runs else f"`{p} --version` fails", f"reinstall {p} (e.g. `npm i -g` its package)", required=p == cfg.default_provider))
     if "claude" in providers:
         ok, who = agent_login("claude")
         checks.append(_c("claude logged in", ok, who, "run `claude` in a terminal and log in (the USER must do this)", required=cfg.default_provider == "claude"))

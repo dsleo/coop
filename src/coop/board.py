@@ -192,7 +192,6 @@ def create_board(board_repo: str, public: bool = False) -> None:
     run_gh(["repo", "create", board_repo, "--public" if public else "--private", "--add-readme", "--description", "coop board: repos friends can help on"])
     _put_manifest(board_repo, {"repos": []}, None, "coop: init board")
     write_board_readme(board_repo)
-    _update_readme(board_repo, {"repos": []})
 
 
 def list_registered_repos(board_repo: str) -> list[BoardRepoEntry]:
@@ -460,6 +459,10 @@ def claim_issue(repo: str, number: int, me: str) -> bool:
 
 
 def flag_issue(repo: str, number: int, size: str | None = None, budget: int | None = None) -> list[str]:
+    if size and f"size:{size}" not in SIZE_WEIGHTS:
+        raise ValueError(f"--size must be small, medium or large (got {size!r})")
+    if budget is not None and budget <= 0:
+        raise ValueError("--budget must be a positive number of tokens")
     ensure_repo_labels(repo)
     labels = [LABEL_HELP]
     if size:

@@ -115,6 +115,7 @@ def _auto(provider: Provider | None, max_tokens: int | None, count: int, include
     prov = provider.value if provider else cfg.default_provider
     remaining = max_tokens or cfg.default_max_tokens
     results: list[dict] = []
+    tried: set[str] = set()
     for step in range(1, count + 1):
         if remaining < 10_000:
             console.print("[yellow]Under 10k tokens left; stopping.[/yellow]")
@@ -123,10 +124,11 @@ def _auto(provider: Provider | None, max_tokens: int | None, count: int, include
         def on_pick(issue, level, cap):
             console.print(f"[cyan][{step}/{count}] {issue.repo}#{issue.number}:[/cyan] {issue.title} [dim]({level}, cap {cap:,})[/dim]")
 
-        out = run_auto_once(cfg, prov, remaining, include_own, on_pick=on_pick, on_progress=_spinner_hook())
+        out = run_auto_once(cfg, prov, remaining, include_own, on_pick=on_pick, on_progress=_spinner_hook(), skip=tried)
         if out is None:
             console.print("[green]Queue clear: no matching open coop-help issues right now.[/green]")
             break
+        tried.add(out[0].url)
         remaining -= out[1].tokens_used
         results.append(_res_dict(*out))
         _report(out[1])
@@ -238,7 +240,7 @@ def members(
     target = repo or require_board_repo(load_config())
     joined, pending = repo_collaborators(target), repo_invitees(target)
     if json_out:
-        console.print_json(data={"repo": target, "joined": joined, "pending": pending})
+        emit({"repo": target, "joined": joined, "pending": pending})
         return
     console.print(f"Board: {target}")
     for u in joined:
@@ -329,8 +331,6 @@ def repos(json_out: bool = typer.Option(False, "--json")) -> None:
     for e in entries:
         table.add_row(e.repo, f"{e.default_budget:,}", resolve_trust(e.repo))
     console.print(table)
-    for repo, pending in blocked.items():
-        console.print(f"[yellow]{access_hint(repo, pending)}[/yellow]")
 
 
 @app.command()
@@ -399,6 +399,8 @@ def list_issues(
     for i in issues:
         table.add_row(f"{i.repo}#{i.number}", i.title, effective_trust(i.repo, i.author), f"{i.default_budget:,}", i.url)
     console.print(table)
+    for repo, pending in blocked.items():
+        console.print(f"[yellow]{access_hint(repo, pending)}[/yellow]")
 
 
 @app.command()
@@ -434,6 +436,7 @@ def run(
     json_out: bool = typer.Option(False, "--json", help="Print a JSON result (for AI agents)"),
 ) -> None:
     """Solve one specific issue in a throwaway clone and open a Draft PR."""
+    console.quiet = json_out
     cfg = load_config()
     prov = provider.value if provider else cfg.default_provider
     repo, number = parse_issue_ref(issue_ref, infer_current_repo() if issue_ref.isdigit() else None)
@@ -443,7 +446,6 @@ def run(
     level = trust_level.value if trust_level else effective_trust(repo, issue.author)
     me = current_github_user()
     if json_out:
-        console.quiet = True
         res = claim_and_run(issue, cfg, prov, cap, level, me, not no_claim)
         emit(_res_dict(issue, res))
         raise typer.Exit(1 if res.status == "failed" else 0)
@@ -537,5 +539,8 @@ def main() -> None:
     try:
         app()
     except (GhError, RuntimeError, ValueError) as e:
-        console.print(f"[red]Error:[/red] {e}")
+        if console.quiet:  # --json: an agent is reading stdout, so the error must be JSON too
+            emit({"status": "error", "error": str(e)})
+        else:
+            console.print(f"[red]Error:[/red] {e}")
         sys.exit(1)

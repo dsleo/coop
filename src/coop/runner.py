@@ -300,7 +300,11 @@ def execute_coop_run(
         cmd = build_agent_command(provider, build_prompt(issue, trust, max_tokens), trust, max_turns)
         if trust != "trusted" and sandbox.available():
             cmd = sandbox.wrap(cmd, repo_dir)
-        tokens, status, message = run_agent(cmd, repo_dir, scrubbed_env(trust), provider, max_tokens, max_minutes * 60, on_progress)
+        env = scrubbed_env(trust)
+        if provider == "gemini":
+            # headless gemini downgrades --approval-mode to "default" (no edits) in an untrusted folder; the clone was sanitized above
+            env["GEMINI_CLI_TRUST_WORKSPACE"] = "true"
+        tokens, status, message = run_agent(cmd, repo_dir, env, provider, max_tokens, max_minutes * 60, on_progress)
 
         staged, skipped, leak = stage_changes(repo_dir)
         if leak:
