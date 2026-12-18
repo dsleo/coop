@@ -7,7 +7,6 @@
     <a href="https://github.com/dsleo/coop/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-173d35?style=flat-square" alt="License: MIT"></a>
     <img src="https://img.shields.io/badge/python-3.11%2B-173d35?style=flat-square" alt="Python 3.11 or newer">
     <img src="https://img.shields.io/badge/agents-Claude%20%7C%20Codex%20%7C%20Gemini-173d35?style=flat-square" alt="Supports Claude, Codex, and Gemini">
-    <img src="https://img.shields.io/badge/backend-GitHub%20only-173d35?style=flat-square" alt="GitHub as backend">
   </p>
   <p><a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#trust-and-safety">Trust and safety</a> · <a href="docs/guide.md">Full guide</a></p>
 </div>
