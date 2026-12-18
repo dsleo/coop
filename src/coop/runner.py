@@ -139,7 +139,9 @@ class Usage:
 
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
     try:
-        os.killpg(os.getpgid(proc.pid), sig)
+        # start_new_session makes the child's PID its process-group ID. The
+        # leader may already have exited while descendants still hold stdout.
+        os.killpg(proc.pid, sig)
     except (ProcessLookupError, PermissionError):
         pass
 
@@ -161,10 +163,15 @@ def run_agent(
     usage, status, final = Usage(provider), "complete", ""
     tail: collections.deque[str] = collections.deque(maxlen=10)
     timed_out = threading.Event()
+    finished = threading.Event()
 
     def on_timeout() -> None:
         timed_out.set()
         _signal_group(proc, signal.SIGTERM)
+        # stdout iteration can block until every child closes the pipe. Escalate
+        # here, rather than waiting for the main thread to reach its cleanup.
+        if not finished.wait(5):
+            _signal_group(proc, signal.SIGKILL)
 
     timer = threading.Timer(max_seconds, on_timeout)
     timer.start()
@@ -189,6 +196,7 @@ def run_agent(
                 status = "budget"
                 break
     finally:
+        finished.set()
         timer.cancel()
         if proc.poll() is None:
             _signal_group(proc, signal.SIGTERM)
@@ -278,10 +286,14 @@ def agent_login(provider: ProviderName) -> tuple[bool, str]:
 def prepare_worktree(repo: str, issue_number: int, user: str) -> tuple[Path, str]:
     root = Path(tempfile.mkdtemp(prefix="coop-")).resolve()
     repo_dir = root / repo.split("/")[1]
-    run_gh(["repo", "clone", repo, str(repo_dir), "--", "--depth=1"])
-    branch = f"coop/{user}-issue-{issue_number}-{datetime.now().strftime('%m%d%H%M')}"
-    _git(repo_dir, "checkout", "-b", branch)
-    return repo_dir, branch
+    try:
+        run_gh(["repo", "clone", repo, str(repo_dir), "--", "--depth=1"])
+        branch = f"coop/{user}-issue-{issue_number}-{datetime.now().strftime('%m%d%H%M')}"
+        _git(repo_dir, "checkout", "-b", branch)
+        return repo_dir, branch
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
 
 
 def execute_coop_run(

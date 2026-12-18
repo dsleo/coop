@@ -5,6 +5,8 @@ from __future__ import annotations
 import shutil
 import subprocess
 import sys
+import os
+import tempfile
 
 from coop import __version__, sandbox
 from coop.board import GhError, access_hint, current_github_user, list_registered_repos, missing_write_access, pending_invitations
@@ -16,13 +18,33 @@ def _c(name: str, ok: bool, detail: str, fix: str | None = None, required: bool 
     return {"name": name, "ok": ok, "detail": detail, "fix": None if ok else fix, "required": required}
 
 
+def _check_board_clone(board_repo: str) -> dict:
+    """Exercise the same gh-to-git clone path used by a real Coop run."""
+    fix = "Check Git and GitHub authentication; try `gh repo clone <board> <empty-directory> -- --depth=1` in a terminal."
+    try:
+        with tempfile.TemporaryDirectory(prefix="coop-doctor-") as temp_dir:
+            env = os.environ.copy()
+            env["GIT_TERMINAL_PROMPT"] = "0"
+            proc = subprocess.run(
+                ["gh", "repo", "clone", board_repo, f"{temp_dir}/board", "--", "--depth=1"],
+                capture_output=True, text=True, timeout=30, env=env,
+            )
+        detail = "ok" if proc.returncode == 0 else (proc.stderr.strip() or "clone failed")[:500]
+        return _c("board clone via gh", proc.returncode == 0, detail, fix)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return _c("board clone via gh", False, f"clone failed: {e}"[:500], fix)
+
+
 def run_checks() -> list[dict]:
     checks = [_c("python>=3.11", sys.version_info >= (3, 11), sys.version.split()[0], "brew install python")]
     has_gh = shutil.which("gh") is not None
     checks.append(_c("gh installed", has_gh, shutil.which("gh") or "not found", "brew install gh"))
     authed = has_gh and subprocess.run(["gh", "auth", "status"], capture_output=True).returncode == 0
     checks.append(_c("gh logged in", authed, "ok" if authed else "not logged in", "gh auth login  (interactive: the USER must run this in a terminal)"))
-    helper = subprocess.run(["git", "config", "--get-regexp", r"credential\..*helper"], capture_output=True, text=True).stdout.strip()
+    try:
+        helper = subprocess.run(["git", "config", "--get-regexp", r"credential\..*helper"], capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        helper = ""
     checks.append(_c("git credential helper (for pushing)", bool(helper), helper.splitlines()[0].split()[-1] if helper else "none configured", "gh auth setup-git"))
     providers = detect_providers()
     checks.append(_c("an AI CLI (claude/codex/gemini)", bool(providers), ", ".join(providers) or "none on PATH", "install one and log in to your subscription, e.g. `npm i -g @anthropic-ai/claude-code` then `claude`"))
@@ -41,6 +63,7 @@ def run_checks() -> list[dict]:
         try:
             n = len(list_registered_repos(cfg.board_repo))
             checks.append(_c("board reachable", True, f"{cfg.board_repo}: {n} registered repos"))
+            checks.append(_check_board_clone(cfg.board_repo))
         except GhError as e:
             checks.append(_c("board reachable", False, str(e)[:200], "re-run `coop init <board>` (it accepts a pending invitation to that board); otherwise check the board name or ask the owner to `coop invite` you"))
         try:

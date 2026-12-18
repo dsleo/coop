@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" role="img" aria-labelledby="title desc">
+  <title id="title">Coop</title>
+  <desc id="desc">Three hands meeting over a wheel of cheese, inspired by a French dairy cooperative.</desc>
+  <circle cx="80" cy="80" r="78" fill="#193e35"/>
+  <circle cx="80" cy="80" r="68" fill="#f2cf72"/>
+  <defs>
+    <clipPath id="wheel"><circle cx="80" cy="80" r="68"/></clipPath>
+    <g id="hand" fill="#193e35">
+      <path d="M70 150v-34c0-4-1-7-4-10l-5-5a4 4 0 0 1 6-6l5 5v-4a4 4 0 0 1 8 0v-2a4 4 0 0 1 8 0v4a4 4 0 0 1 8 0v15c0 6-2 10-6 14v23z"/>
+      <path d="M78 99v10m8-10v10" fill="none" stroke="#f2cf72" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <g clip-path="url(#wheel)">
+    <use href="#hand"/>
+    <use href="#hand" transform="rotate(120 80 80)"/>
+    <use href="#hand" transform="rotate(240 80 80)"/>
+  </g>
+  <circle cx="80" cy="80" r="4" fill="#f2cf72"/>
+</svg>

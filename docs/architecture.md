@@ -13,7 +13,7 @@
 5. **Contain**: on macOS the agent runs under `sandbox-exec` (no reading of home-directory files except an allowlist the agent CLIs need; writes only to the clone, temp dirs and the CLIs' own session/cache dirs, never their settings, hooks or `~/.local/bin`). Environment is reduced to a short allowlist (no `GH_TOKEN`, no API keys).
 6. **Limits** (`run_agent`): process group killed (SIGTERM, then SIGKILL) on whichever hits first: token estimate ≥ cap, wall-clock `max_minutes`, or (claude) `--max-turns`.
 7. **Stage safely** (`stage_changes`): `git add -A`, then unstage symlinks, secret-looking filenames (`.env*`, `*.pem`, `id_rsa*`, …) and files >1 MB. If an added line looks like a secret (private key, AWS/GitHub/Anthropic/OpenAI key) nothing is pushed.
-8. **Hand off**: commit, push to `origin`, open a **Draft** PR. `Closes #n` only when the run completed; partial runs say `Refs #n`. If a run fails or produces nothing, the claim is released.
+8. **Hand off**: commit, push to `origin`, open a **Draft** PR. The PR says `Refs #n` so the owner can close the issue after review. If no PR is opened, the claim is released.
 
 ## Token accounting (best effort)
 Counted: input + output + cache-creation tokens. Not counted: cache reads. Claude is deduped per message id and reconciled with the final result event; Codex is summed per turn; Gemini only reports at the end, so for Gemini the wall-clock limit is the real cap. Treat the numbers as estimates; they will not match your provider's usage page exactly.
